@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **Manual capture in real Chrome on Windows**: manual mode closed Chrome's first tab and opened a new one, but closing a window's last tab shuts it, so the run stopped with `Target.createTarget: Failed to open a new tab`. It now records in Chrome's own first tab. If real Chrome cannot start at all (missing, blocked by policy, or no tab), capture falls back to Playwright's Chromium instead of ending the run. The start-up line now says `fresh profile`: the real-Chrome profile starts empty, without your Chrome sign-ins.
+
 ## [0.17.0] - 2026-11-29
 
 ### Added

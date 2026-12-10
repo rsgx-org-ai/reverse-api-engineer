@@ -304,36 +304,21 @@ class ManualBrowser:
         # Create a temporary profile directory
         temp_profile_dir = Path(tempfile.mkdtemp(prefix="chrome_profile_"))
 
-        console.print(" [dim]using real chrome (profile copy)[/dim]")
+        console.print(" [dim]using real chrome (fresh profile)[/dim]")
         console.print(" [yellow]⚠️  please browse in the FIRST tab only[/yellow]")
         console.print(" [yellow]    (new tabs may not be recorded)[/yellow]")
         console.print()
 
         try:
-            # Use launch_persistent_context with channel="chrome" to use real Chrome binary
-            self._context = self._require_playwright().chromium.launch_persistent_context(
-                user_data_dir=str(temp_profile_dir),
-                channel="chrome",  # Use real Chrome binary
-                headless=False,
-                record_har_path=str(self.har_path),
-                record_har_content="embed",
-                no_viewport=True,
-                args=[
-                    "--start-maximized",
-                    "--disable-blink-features=AutomationControlled",
-                ],
-                ignore_default_args=["--enable-automation", "--no-sandbox"],
-            )
-            self._using_persistent = True
-
-            for existing_page in self._context.pages:
-                try:
-                    existing_page.close()
-                except Exception:
-                    pass
-
-            # For HAR recording & context
-            page = self._context.new_page()
+            try:
+                page = self._open_real_chrome_page(temp_profile_dir)
+            except Exception as exc:
+                # Chrome missing, blocked by policy, or unable to give us a tab: the
+                # capture can still run in Playwright's Chromium.
+                self._close_failed_real_chrome()
+                reason = str(exc).strip().splitlines()[0] if str(exc).strip() else type(exc).__name__
+                console.print(f" [yellow]real chrome could not start ({reason}), falling back to stealth mode[/yellow]")
+                return self._start_with_stealth_chromium(start_url)
 
             self._browse(page, start_url or "https://www.google.com")
             return self.close()
@@ -344,6 +329,50 @@ class ManualBrowser:
                 shutil.rmtree(temp_profile_dir, ignore_errors=True)
             except Exception:
                 pass
+
+    def _open_real_chrome_page(self, profile_dir: Path) -> Page:
+        """Launch real Chrome on profile_dir and return the one tab to record in.
+
+        Chrome opens with a tab of its own. That tab is reused rather than closed:
+        closing a window's last tab makes Chrome (on Windows in particular) shut the
+        window, after which no new tab can be opened ("Failed to open a new tab").
+        """
+        self._context = self._require_playwright().chromium.launch_persistent_context(
+            user_data_dir=str(profile_dir),
+            channel="chrome",  # Use real Chrome binary
+            headless=False,
+            record_har_path=str(self.har_path),
+            record_har_content="embed",
+            no_viewport=True,
+            args=[
+                "--start-maximized",
+                "--disable-blink-features=AutomationControlled",
+            ],
+            ignore_default_args=["--enable-automation", "--no-sandbox"],
+        )
+        self._using_persistent = True
+
+        pages = list(self._context.pages)
+        if not pages:
+            return self._context.new_page()
+
+        page = pages[0]
+        for extra_page in pages[1:]:
+            try:
+                extra_page.close()
+            except Exception:
+                pass
+        return page
+
+    def _close_failed_real_chrome(self) -> None:
+        """Close a real-Chrome context that failed to start, keeping Playwright running."""
+        if self._context is not None:
+            try:
+                self._context.close()
+            except Exception:
+                pass
+        self._context = None
+        self._using_persistent = False
 
     def _start_with_stealth_chromium(self, start_url: str | None = None) -> Path:
         """Start using Playwright's Chromium with stealth patches."""
